@@ -7,7 +7,8 @@
  */
 
 import { createServer, IncomingMessage, ServerResponse } from "http";
-import { createHash, createSign, createVerify, generateKeyPairSync } from "crypto";
+import { createHash, createSign, createVerify } from "crypto";
+import { loadSigningKey } from "./signing-key.js";
 import { settleToArweave } from "./arweave-settler.js";
 
 // Types
@@ -35,11 +36,8 @@ interface PendingReceipt extends WitnessReceipt {
 const pendingReceipts: Map<string, PendingReceipt> = new Map();
 const settledReceipts: Map<string, WitnessReceipt> = new Map();
 
-// Generate server signing keypair
-// In production: load from secure storage / env var
-const { privateKey, publicKey } = generateKeyPairSync("ec", {
-  namedCurve: "prime256v1",
-});
+// Server signing keypair (persistent when VERITAS_SIGNING_KEY_PATH is set)
+const { privateKey, publicKey } = loadSigningKey();
 
 const SERVER_PUBLIC_KEY = publicKey.export({ type: "spki", format: "pem" }) as string;
 
