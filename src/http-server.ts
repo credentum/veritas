@@ -35,6 +35,7 @@ interface PendingReceipt extends WitnessReceipt {
 // Server state
 const pendingReceipts: Map<string, PendingReceipt> = new Map();
 const settledReceipts: Map<string, WitnessReceipt> = new Map();
+const failedReceipts: Map<string, PendingReceipt> = new Map();
 
 // Server signing keypair (persistent when VERITAS_SIGNING_KEY_PATH is set)
 const { privateKey, publicKey } = loadSigningKey();
@@ -111,13 +112,37 @@ function verifyReceipt(receipt_id: string): { valid: boolean; receipt: WitnessRe
     };
   }
 
+  const failed = failedReceipts.get(receipt_id);
+  if (failed) {
+    const valid = verifySignature(failed.hash, failed.signature);
+    return {
+      valid,
+      receipt: { ...failed, full_payload: undefined } as unknown as WitnessReceipt,
+      message: valid ? "Receipt verified, settlement failed (not on Arweave)" : "Invalid signature",
+    };
+  }
+
   return { valid: false, receipt: null, message: "Receipt not found" };
 }
 
 // Settlement to Arweave via AO
-async function settleReceipts(): Promise<void> {
-  if (pendingReceipts.size === 0) return;
+// One settlement run at a time: overlapping runs would send the same batch twice.
+let settling = false;
+// A receipt whose send failed is retried at most this many times, then marked failed.
+const MAX_SEND_ATTEMPTS = 5;
+const sendAttempts: Map<string, number> = new Map();
 
+async function settleReceipts(): Promise<void> {
+  if (pendingReceipts.size === 0 || settling) return;
+  settling = true;
+  try {
+    await settleOnce();
+  } finally {
+    settling = false;
+  }
+}
+
+async function settleOnce(): Promise<void> {
   // Convert to array for batch settlement
   const batch = Array.from(pendingReceipts.values());
   console.log(`[Veritas] Settling batch of ${batch.length} receipts...`);
@@ -139,10 +164,19 @@ async function settleReceipts(): Promise<void> {
       };
       settledReceipts.set(result.receipt_id, settled);
       pendingReceipts.delete(result.receipt_id);
+      sendAttempts.delete(result.receipt_id);
       console.log(`[Veritas] Settled: ${result.receipt_id} -> ${result.arweave_tx}`);
     } else {
-      console.error(`[Veritas] Settlement failed for ${result.receipt_id}: ${result.error}`);
-      // Keep in pending for retry on next interval
+      const attempts = (sendAttempts.get(result.receipt_id) || 0) + 1;
+      sendAttempts.set(result.receipt_id, attempts);
+      if (attempts >= MAX_SEND_ATTEMPTS) {
+        pendingReceipts.delete(result.receipt_id);
+        sendAttempts.delete(result.receipt_id);
+        failedReceipts.set(result.receipt_id, { ...pending, status: "failed" });
+        console.error(`[Veritas] Settlement gave up for ${result.receipt_id} after ${attempts} send attempts: ${result.error}`);
+      } else {
+        console.error(`[Veritas] Settlement send failed for ${result.receipt_id} (attempt ${attempts}/${MAX_SEND_ATTEMPTS}): ${result.error}`);
+      }
     }
   }
 }
@@ -237,7 +271,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     sendJson(200, {
       pending: pendingReceipts.size,
       settled: settledReceipts.size,
-      total: pendingReceipts.size + settledReceipts.size,
+      failed: failedReceipts.size,
+      total: pendingReceipts.size + settledReceipts.size + failedReceipts.size,
     });
     return;
   }
