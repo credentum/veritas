@@ -14,7 +14,7 @@ import { readFileSync, existsSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 
-interface PendingReceipt {
+export interface PendingReceipt {
   receipt_id: string;
   signature: string;
   timestamp_ms: number;
@@ -27,7 +27,7 @@ interface PendingReceipt {
   };
 }
 
-interface SettlementResult {
+export interface SettlementResult {
   receipt_id: string;
   arweave_tx: string | null;
   ao_message_id: string | null;
@@ -42,7 +42,7 @@ const DEFAULT_PROCESS_ID = process.env.VERITAS_PROCESS_ID || null;
 /**
  * Load wallet from default locations
  */
-function loadWallet(): object | null {
+export function loadWallet(): object | null {
   const locations = [
     process.env.WALLET_PATH,
     join(process.cwd(), "wallets", "wallet.json"),

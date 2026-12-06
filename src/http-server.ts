@@ -10,6 +10,10 @@ import { createServer, IncomingMessage, ServerResponse } from "http";
 import { createHash, createSign, createVerify } from "crypto";
 import { loadSigningKey } from "./signing-key.js";
 import { settleToArweave } from "./arweave-settler.js";
+import { settleDirect, MAX_BATCH } from "./arweave-direct.js";
+
+// "arweave" (default): one data item per batch straight to Arweave via Turbo. "ao": legacy AO message path.
+const SETTLE_MODE = process.env.VERITAS_SETTLE || "arweave";
 
 // Types
 interface WitnessRequest {
@@ -144,10 +148,10 @@ async function settleReceipts(): Promise<void> {
 
 async function settleOnce(): Promise<void> {
   // Convert to array for batch settlement
-  const batch = Array.from(pendingReceipts.values());
-  console.log(`[Veritas] Settling batch of ${batch.length} receipts...`);
+  const batch = Array.from(pendingReceipts.values()).slice(0, MAX_BATCH);
+  console.log(`[Veritas] Settling batch of ${batch.length} receipts (${SETTLE_MODE})...`);
 
-  const results = await settleToArweave(batch);
+  const results = SETTLE_MODE === "ao" ? await settleToArweave(batch) : await settleDirect(batch, SERVER_PUBLIC_KEY);
 
   for (const result of results) {
     const pending = pendingReceipts.get(result.receipt_id);

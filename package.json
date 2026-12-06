@@ -24,6 +24,7 @@
   "author": "Credentum",
   "license": "MIT",
   "dependencies": {
+    "@ardrive/turbo-sdk": "2.2.0",
     "@modelcontextprotocol/sdk": "^1.0.0",
     "@permaweb/aoconnect": "^0.0.57"
   },
