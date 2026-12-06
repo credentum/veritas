@@ -122,8 +122,12 @@ export async function settleToArweave(
     settled_at: Date.now(),
   };
 
+  // Send ONCE. Once the MU accepts the message it is a permanent Arweave data item, so the
+  // receipts are settled from that moment; a later result() failure must never cause a resend
+  // (2026-01-22: a failing CU read made 4 receipts into 311 duplicate permanent messages).
+  let messageId: string;
   try {
-    const messageId = await message({
+    messageId = await message({
       process: targetProcess,
       signer,
       tags: [
@@ -133,32 +137,10 @@ export async function settleToArweave(
       ],
       data: JSON.stringify(batchPayload),
     });
-
-    console.error(`[Settler] Sent batch to AO: ${messageId}`);
-
-    // Wait for result
-    const res = await result({
-      process: targetProcess,
-      message: messageId,
-    });
-
-    // Check for success
-    const output = res.Output?.data || res.Messages?.[0]?.Data;
-
-    for (const receipt of receipts) {
-      results.push({
-        receipt_id: receipt.receipt_id,
-        arweave_tx: messageId, // The message ID is the Arweave TX
-        ao_message_id: messageId,
-        status: "settled",
-      });
-    }
-
-    console.error(`[Settler] Batch settled: ${receipts.length} receipts -> ${messageId}`);
   } catch (error) {
+    // Not sent (or not acknowledged): the caller may retry, with a cap.
     const errorMessage = error instanceof Error ? error.message : String(error);
-    console.error(`[Settler] Settlement failed: ${errorMessage}`);
-
+    console.error(`[Settler] Send failed: ${errorMessage}`);
     for (const receipt of receipts) {
       results.push({
         receipt_id: receipt.receipt_id,
@@ -168,7 +150,29 @@ export async function settleToArweave(
         error: errorMessage,
       });
     }
+    return results;
   }
+
+  console.error(`[Settler] Sent batch to AO: ${messageId}`);
+  for (const receipt of receipts) {
+    results.push({
+      receipt_id: receipt.receipt_id,
+      arweave_tx: messageId, // The message ID is the Arweave data item
+      ao_message_id: messageId,
+      status: "settled",
+    });
+  }
+
+  // Process result is informational only: log it, never retry on it.
+  result({ process: targetProcess, message: messageId })
+    .then((res) => {
+      const output = res.Output?.data || res.Messages?.[0]?.Data;
+      console.error(`[Settler] Process result for ${messageId}: ${output ? String(output).substring(0, 200) : "(no output)"}`);
+    })
+    .catch((error) => {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`[Settler] Process result unavailable for ${messageId} (receipts stay settled): ${errorMessage}`);
+    });
 
   return results;
 }
